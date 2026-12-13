@@ -1,12 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { randomUUID } from "node:crypto";
 
 import { hasSupabaseEnv } from "@/lib/env";
 import { createClient } from "@/lib/supabase/server";
+import { marketplace } from "@/lib/marketplace";
 import type { Database } from "@/lib/database.types";
 
 type ListingCondition = Database["public"]["Enums"]["listing_condition"];
@@ -39,29 +39,28 @@ function optionalString(value: FormDataEntryValue | null) {
 }
 
 async function uploadListingPhoto(
-  supabase: Awaited<ReturnType<typeof createClient>>,
+  market: Awaited<ReturnType<typeof marketplace>>,
   userId: string,
   value: FormDataEntryValue | null,
-  bucket = "marketplace-item-photos"
+  kind: "covers" | "avatars" = "covers"
 ) {
   if (!(value instanceof File) || value.size === 0) {
     return { url: null, error: null };
   }
 
-  if (!value.type.startsWith("image/")) {
-    return { url: null, error: "Upload an image file." };
-  }
-
-  if (value.size > 5 * 1024 * 1024) {
-    return { url: null, error: "Photos must be 5 MB or smaller." };
-  }
-
-  const extension = value.name.split(".").pop()?.toLowerCase() || "jpg";
-  const path = `${userId}/${randomUUID()}.${extension}`;
+  const formats: Record<string,string> = {"image/jpeg":"jpg","image/png":"png","image/webp":"webp","image/gif":"gif","image/avif":"avif"};
+  const extension = formats[value.type];
+  if (!extension) return { url: null, error: "Upload a JPG, PNG, WebP, GIF, or AVIF image." };
+  if (value.size > 5 * 1024 * 1024) return { url: null, error: "Photos must be 5 MB or smaller." };
+  const marketId = process.env.ASTRA_MARKET_ID;
+  if (!marketId) return {url:null,error:"Marketplace photos are not configured."};
+  const path = `${marketId}/${userId}/${kind}/${randomUUID()}.${extension}`;
+  const bucket = "astra-market-media";
   let uploadResult;
 
   try {
-    uploadResult = await supabase.storage.from(bucket).upload(path, value, {
+    if (!(await market.leaseUpload(path))?.permitted) return {url:null,error:"Photo upload could not start."};
+    uploadResult = await market.supabase.storage.from(bucket).upload(path, value, {
       cacheControl: "31536000",
       upsert: false
     });
@@ -75,8 +74,7 @@ async function uploadListingPhoto(
     return { url: null, error: error.message };
   }
 
-  const { data } = supabase.storage.from(bucket).getPublicUrl(path);
-  return { url: data.publicUrl, error: null };
+  return { url: `/api/marketplace/image/${path}`, error: null };
 }
 
 export async function createListing(
@@ -109,29 +107,22 @@ export async function createListing(
   }
 
   try {
-    const supabase = await createClient();
-    const {
-      data: { user }
-    } = await supabase.auth.getUser();
+    const market = await marketplace();
+    const { user } = market;
 
     if (!user?.email) {
       return { ok: false, message: "Sign in before creating a listing." };
     }
 
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("display_name")
-      .eq("id", user.id)
-      .maybeSingle();
+    const profile = await market.profile();
 
-    const uploadedPhoto = await uploadListingPhoto(supabase, user.id, formData.get("photo"));
+    const uploadedPhoto = await uploadListingPhoto(market, user.id, formData.get("photo"));
 
     if (uploadedPhoto.error) {
       return { ok: false, message: uploadedPhoto.error };
     }
 
-    const { error } = await supabase.from("marketplace_items").insert({
-      user_id: user.id,
+    await market.saveListing({
       title,
       author: optionalString(formData.get("author")),
       isbn: optionalString(formData.get("isbn")),
@@ -140,14 +131,8 @@ export async function createListing(
       price_cents: Math.round(price * 100),
       condition,
       description: optionalString(formData.get("description")),
-      seller_name: profile?.display_name ?? user.email.split("@")[0],
-      seller_email: user.email,
       image_url: uploadedPhoto.url
-    });
-
-    if (error) {
-      return { ok: false, message: error.message };
-    }
+    }, undefined, profile?.display_name ?? user.email.split("@")[0]);
 
     revalidatePath("/");
     revalidatePath("/account/listings");
@@ -198,12 +183,22 @@ export async function signUp(_previousState: ListingActionState, formData: FormD
     return { ok: false, message: "Passwords do not match." };
   }
 
-  const supabase = await createClient();
+  const market = await marketplace();
+  const { supabase } = market;
+  if (market.user) return { ok: false, message: "Sign out before creating another account." };
+  let token;
+  try { token = (await market.issueEnrollment(email))?.token; }
+  catch { return { ok: false, message: "Could not start signup. Try again shortly." }; }
+  if (!token) return { ok: false, message: "Check the email address or try again in a minute." };
+  const configuredOrigin = process.env.ASTRA_MARKET_ORIGIN;
+  if (!configuredOrigin) return { ok: false, message: "Signup is not configured." };
   const { error } = await supabase.auth.signUp({
     email,
     password,
     options: {
+      emailRedirectTo: `${configuredOrigin}/auth/callback?next=/account/listings`,
       data: {
+        astra_market_enrollment: token,
         first_name: firstName,
         last_name: lastName,
         display_name: `${firstName} ${lastName}`
@@ -225,8 +220,8 @@ export async function requestPasswordReset(_previousState: ListingActionState, f
     return { ok: false, message: "Enter your email address." };
   }
 
-  const headerStore = await headers();
-  const origin = headerStore.get("origin") ?? "http://localhost:3000";
+  const origin = process.env.ASTRA_MARKET_ORIGIN;
+  if (!origin) return { ok: false, message: "Password recovery is not configured." };
   const supabase = await createClient();
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
     redirectTo: `${origin}/auth/callback?next=/auth/update-password`
@@ -263,20 +258,18 @@ export async function signOut() {
 }
 
 export async function updateProfile(_previousState: ListingActionState, formData: FormData) {
-  const supabase = await createClient();
-  const {
-    data: { user }
-  } = await supabase.auth.getUser();
+  const market = await marketplace();
+  const { user } = market;
 
   if (!user) {
     redirect("/auth");
   }
 
   const uploadedAvatar = await uploadListingPhoto(
-    supabase,
+    market,
     user.id,
     formData.get("avatar"),
-    "profile-photos"
+    "avatars"
   );
 
   if (uploadedAvatar.error) {
@@ -290,20 +283,13 @@ export async function updateProfile(_previousState: ListingActionState, formData
     return { ok: false, message: "First and last name are required." };
   }
 
-  const { error } = await supabase.from("profiles").upsert({
-    id: user.id,
-    first_name: firstName,
-    last_name: lastName,
-    display_name: `${firstName} ${lastName}`,
-    location_id: optionalString(formData.get("locationId")) ?? optionalString(formData.get("campusId")),
-    phone: optionalString(formData.get("phone")),
-    bio: optionalString(formData.get("bio")),
-    avatar_url: uploadedAvatar.url ?? optionalString(formData.get("existingAvatarUrl"))
-  });
-
-  if (error) {
-    return { ok: false, message: error.message };
-  }
+  try {
+    await market.saveProfile({
+      first_name: firstName, last_name: lastName, display_name: `${firstName} ${lastName}`,
+      location_id: optionalString(formData.get("locationId")) ?? optionalString(formData.get("campusId")),
+      phone: optionalString(formData.get("phone")), bio: optionalString(formData.get("bio")), avatar_url: uploadedAvatar.url
+    });
+  } catch (error) { return { ok: false, message: getErrorMessage(error) }; }
 
   revalidatePath("/account/profile");
   revalidatePath("/");
@@ -331,24 +317,21 @@ export async function updateListing(_previousState: ListingActionState, formData
     return { ok: false, message: "Choose a valid book condition." };
   }
 
-  const supabase = await createClient();
-  const {
-    data: { user }
-  } = await supabase.auth.getUser();
+  const market = await marketplace();
+  const { user } = market;
 
   if (!user) {
     redirect("/auth");
   }
 
-  const uploadedPhoto = await uploadListingPhoto(supabase, user.id, formData.get("photo"));
+  const uploadedPhoto = await uploadListingPhoto(market, user.id, formData.get("photo"));
 
   if (uploadedPhoto.error) {
     return { ok: false, message: uploadedPhoto.error };
   }
 
-  const { error } = await supabase
-    .from("marketplace_items")
-    .update({
+  try {
+    await market.saveListing({
       title,
       author: optionalString(formData.get("author")),
       isbn: optionalString(formData.get("isbn")),
@@ -358,14 +341,9 @@ export async function updateListing(_previousState: ListingActionState, formData
       condition,
       status,
       description: optionalString(formData.get("description")),
-      image_url: uploadedPhoto.url ?? optionalString(formData.get("existingImageUrl"))
-    })
-    .eq("id", id)
-    .eq("user_id", user.id);
-
-  if (error) {
-    return { ok: false, message: error.message };
-  }
+      image_url: uploadedPhoto.url
+    }, id);
+  } catch (error) { return { ok: false, message: getErrorMessage(error) }; }
 
   revalidatePath("/");
   revalidatePath(`/listings/${id}`);
@@ -381,55 +359,15 @@ export async function startConversation(formData: FormData) {
     redirect("/");
   }
 
-  const supabase = await createClient();
-  const {
-    data: { user }
-  } = await supabase.auth.getUser();
+  const market = await marketplace();
+  const { user } = market;
 
   if (!user) {
     redirect("/auth");
   }
 
-  const { data: item, error: itemError } = await supabase
-    .from("marketplace_items")
-    .select("id, user_id, status")
-    .eq("id", itemId)
-    .eq("status", "active")
-    .maybeSingle();
-
-  if (itemError || !item?.user_id) {
-    redirect(`/listings/${itemId}`);
-  }
-
-  if (item.user_id === user.id) {
-    redirect(`/listings/${itemId}`);
-  }
-
-  const { data: existing } = await supabase
-    .from("conversations")
-    .select("id")
-    .eq("item_id", item.id)
-    .eq("buyer_id", user.id)
-    .eq("seller_id", item.user_id)
-    .maybeSingle();
-
-  if (existing) {
-    redirect(`/messages/${existing.id}`);
-  }
-
-  const { data: conversation, error } = await supabase
-    .from("conversations")
-    .insert({
-      item_id: item.id,
-      buyer_id: user.id,
-      seller_id: item.user_id
-    })
-    .select("id")
-    .single();
-
-  if (error || !conversation) {
-    redirect(`/listings/${itemId}`);
-  }
+  const conversation = await market.startThread(itemId);
+  if (!conversation) redirect(`/listings/${itemId}`);
 
   redirect(`/messages/${conversation.id}`);
 }
@@ -442,28 +380,22 @@ export async function sendMessage(_previousState: ListingActionState, formData: 
     return { ok: false, message: "Write a message before sending." };
   }
 
-  const supabase = await createClient();
-  const {
-    data: { user }
-  } = await supabase.auth.getUser();
+  const market = await marketplace();
+  const { user } = market;
 
   if (!user) {
     redirect("/auth");
   }
 
-  const { error } = await supabase.from("messages").insert({
-    conversation_id: conversationId,
-    sender_id: user.id,
-    body
-  });
-
-  if (error) {
-    return { ok: false, message: error.message };
+  if (body.length > 2000) return { ok: false, message: "Messages must be 2,000 characters or fewer." };
+  try {
+    const message = await market.sendMessage(conversationId, body);
+    if (!message) return { ok: false, message: "Conversation not available." };
+    return { ok: true, message: "", sent: message };
+  } catch {
+    return { ok: false, message: "Message could not be sent." };
   }
 
-  revalidatePath("/messages");
-  revalidatePath(`/messages/${conversationId}`);
-  return { ok: true, message: "" };
 }
 
 export async function deleteListing(formData: FormData) {
@@ -473,16 +405,14 @@ export async function deleteListing(formData: FormData) {
     redirect("/account/listings");
   }
 
-  const supabase = await createClient();
-  const {
-    data: { user }
-  } = await supabase.auth.getUser();
+  const market = await marketplace();
+  const { user } = market;
 
   if (!user) {
     redirect("/auth");
   }
 
-  await supabase.from("marketplace_items").delete().eq("id", id).eq("user_id", user.id);
+  await market.deleteListing(id);
 
   revalidatePath("/");
   revalidatePath("/account/listings");

@@ -2,29 +2,19 @@ import { notFound, redirect } from "next/navigation";
 
 import { HeaderNav } from "@/components/HeaderNav";
 import { ListingEditForm } from "@/components/ListingEditForm";
-import { createClient, getUserOrNull } from "@/lib/supabase/server";
+import { marketplace } from "@/lib/marketplace";
 
 export default async function EditListingPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const supabase = await createClient();
-  const user = await getUserOrNull(supabase);
+  const market = await marketplace();
+  const { user } = market;
 
   if (!user) {
     redirect("/auth");
   }
 
-  const [{ data: locations }, { data: listing, error }] = await Promise.all([
-    supabase.from("locations").select("*").order("name"),
-    supabase.from("marketplace_items").select("*").eq("id", id).eq("user_id", user.id).maybeSingle()
-  ]);
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  if (!listing) {
-    notFound();
-  }
+  const [locations, listing] = await Promise.all([market.locations(), market.listing(id)]);
+  if (!listing || listing.user_id !== user.id) notFound();
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-4xl flex-col gap-8 px-4 py-6 sm:px-6 lg:px-8">

@@ -5,11 +5,13 @@ import { createClient } from "@/lib/supabase/server";
 export async function GET(request: NextRequest) {
   const requestUrl = new URL(request.url);
   const code = requestUrl.searchParams.get("code");
-  const next = requestUrl.searchParams.get("next") ?? "/account/listings";
+  const requested = requestUrl.searchParams.get("next");
+  const next = requested === "/auth/update-password" ? requested : "/account/listings";
 
   if (code) {
     const supabase = await createClient();
-    await supabase.auth.exchangeCodeForSession(code);
+    const { error } = await supabase.auth.exchangeCodeForSession(code);
+    if (error) return NextResponse.redirect(new URL("/auth", requestUrl.origin));
   }
 
   return NextResponse.redirect(new URL(next, requestUrl.origin));

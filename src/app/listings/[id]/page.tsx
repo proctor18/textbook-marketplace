@@ -5,26 +5,15 @@ import { MessageCircle } from "lucide-react";
 import { startConversation } from "@/app/actions";
 import { HeaderNav } from "@/components/HeaderNav";
 import { formatCondition, formatPrice } from "@/lib/format";
-import { createClient, getUserOrNull } from "@/lib/supabase/server";
+import { marketplace } from "@/lib/marketplace";
 
 export default async function ListingPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const supabase = await createClient();
-  const user = await getUserOrNull(supabase);
+  const market = await marketplace();
+  const { user } = market;
 
-  const { data: listing, error } = await supabase
-    .from("marketplace_items")
-    .select("*, locations(name)")
-    .eq("id", id)
-    .maybeSingle();
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  if (!listing || (listing.status !== "active" && listing.user_id !== user?.id)) {
-    notFound();
-  }
+  const listing = await market.listing(id);
+  if (!listing) notFound();
 
   const isOwner = listing.user_id === user?.id;
 

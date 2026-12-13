@@ -5,7 +5,7 @@ import type { FormEvent } from "react";
 import { Send } from "lucide-react";
 
 import type { Database } from "@/lib/database.types";
-import { createClient } from "@/lib/supabase/client";
+import { sendMessage } from "@/app/actions";
 
 type Message = Database["public"]["Tables"]["messages"]["Row"];
 
@@ -45,26 +45,25 @@ export function MessageThread({
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const supabase = createClient();
-    const channel = supabase
-      .channel(`conversation:${conversationId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "messages",
-          filter: `conversation_id=eq.${conversationId}`
-        },
-        (payload) => {
-          const nextMessage = payload.new as Message;
-          setMessages((current) => addMessage(current, nextMessage));
-        }
-      )
-      .subscribe();
-
+    let disposed = false;
+    let controller: AbortController | undefined;
+    async function refresh() {
+      if (document.hidden || controller) return;
+      controller = new AbortController();
+      try {
+        const result = await fetch(`/api/marketplace/thread/${conversationId}`, { cache: "no-store", signal: controller.signal });
+        if (!result.ok || disposed) return;
+        const rows: Message[] = await result.json();
+        if (!disposed) setMessages(current => rows.reduce(addMessage, current));
+      } catch { /* Retry on the next interval. */ }
+      finally { controller = undefined; }
+    }
+    const timer = window.setInterval(refresh, 4000);
+    document.addEventListener("visibilitychange", refresh);
+    refresh();
     return () => {
-      supabase.removeChannel(channel);
+      disposed = true; controller?.abort(); window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
     };
   }, [conversationId]);
 
@@ -85,26 +84,20 @@ export function MessageThread({
     setError("");
     setIsSending(true);
 
-    const supabase = createClient();
-    const { data, error: insertError } = await supabase
-      .from("messages")
-      .insert({
-        conversation_id: conversationId,
-        sender_id: currentUserId,
-        body
-      })
-      .select("*")
-      .single();
+    formData.set("conversationId", conversationId);
+    try {
+      const result = await sendMessage({ok: false, message: ""}, formData);
+      if (!result.ok || !result.sent) {
+        setError(result.message || "Message could not be sent.");
+        return;
+      }
+      const data = result.sent;
+      formRef.current?.reset();
+      setMessages(current => addMessage(current, data));
+    } catch {
+      setError("Message could not be sent.");
+    } finally { setIsSending(false); }
 
-    setIsSending(false);
-
-    if (insertError || !data) {
-      setError(insertError?.message ?? "Message could not be sent.");
-      return;
-    }
-
-    formRef.current?.reset();
-    setMessages((current) => addMessage(current, data));
   }
 
   return (
@@ -144,6 +137,7 @@ export function MessageThread({
         <textarea
           id="message-body"
           name="body"
+          maxLength={2000}
           required
           rows={2}
           className="resize-none rounded-md border border-black/15 px-3 py-2 text-sm"

@@ -5,7 +5,7 @@ import { HeaderNav } from "@/components/HeaderNav";
 import type { Database } from "@/lib/database.types";
 import { hasSupabaseEnv } from "@/lib/env";
 import { formatCondition, formatPrice } from "@/lib/format";
-import { createClient } from "@/lib/supabase/server";
+import { marketplace } from "@/lib/marketplace";
 
 type Location = Database["public"]["Tables"]["locations"]["Row"];
 type Listing = Database["public"]["Tables"]["marketplace_items"]["Row"] & {
@@ -102,28 +102,10 @@ async function getMarketplaceData(query: string, locationId: string) {
   }
 
   try {
-    const supabase = await createClient();
-    const {
-      data: { user }
-    } = await supabase.auth.getUser();
-    const [{ data: locations, error: locationError }, listingsResponse] = await Promise.all([
-      supabase.from("locations").select("*").order("name"),
-      supabase
-        .from("marketplace_items")
-        .select("*, locations(name)")
-        .eq("status", "active")
-        .order("created_at", { ascending: false })
-    ]);
-
-    if (locationError) {
-      throw new Error(locationError.message);
-    }
-
-    let listings = listingsResponse.data ?? [];
-
-    if (listingsResponse.error) {
-      throw new Error(listingsResponse.error.message);
-    }
+    const market = await marketplace();
+    const { user } = market;
+    const [locations, rows] = await Promise.all([market.locations(), market.listings()]);
+    let listings = rows;
 
     if (locationId) {
       listings = listings.filter((listing) => listing.location_id === locationId);
@@ -147,7 +129,7 @@ async function getMarketplaceData(query: string, locationId: string) {
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unable to reach Supabase.";
-    return getSampleMarketplaceData(query, locationId, message);
+    return { locations: [], listings: [], isConfigured: true, userEmail: null, connectionError: message };
   }
 }
 

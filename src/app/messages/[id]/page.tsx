@@ -3,44 +3,23 @@ import { notFound, redirect } from "next/navigation";
 
 import { HeaderNav } from "@/components/HeaderNav";
 import { MessageThread } from "@/components/MessageThread";
-import { createClient, getUserOrNull } from "@/lib/supabase/server";
+import { marketplace } from "@/lib/marketplace";
 
 export default async function MessagePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const supabase = await createClient();
-  const user = await getUserOrNull(supabase);
+  const market = await marketplace();
+  const { user } = market;
 
   if (!user) {
     redirect("/auth");
   }
 
-  const [{ data: conversation, error }, { data: messages, error: messagesError }] = await Promise.all([
-    supabase
-      .from("conversations")
-      .select("*, marketplace_items(title, image_url)")
-      .eq("id", id)
-      .maybeSingle(),
-    supabase.from("messages").select("*").eq("conversation_id", id).order("created_at", { ascending: true })
-  ]);
-
-  if (error || messagesError) {
-    throw new Error(error?.message ?? messagesError?.message);
-  }
-
-  if (!conversation) {
-    notFound();
-  }
-
+  const conversation = await market.thread(id);
+  if (!conversation) notFound();
+  const [messages, profiles] = await Promise.all([market.messages(id), market.profiles()]);
   const otherUserId = conversation.buyer_id === user.id ? conversation.seller_id : conversation.buyer_id;
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("display_name, avatar_url")
-    .eq("id", otherUserId)
-    .maybeSingle();
-
-  const item = Array.isArray(conversation.marketplace_items)
-    ? conversation.marketplace_items[0]
-    : conversation.marketplace_items;
+  const profile = profiles.find(p => p.id === otherUserId);
+  const item = conversation.marketplace_items;
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-5xl flex-col gap-8 px-4 py-6 sm:px-6 lg:px-8">

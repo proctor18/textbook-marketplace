@@ -2,34 +2,18 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { HeaderNav } from "@/components/HeaderNav";
-import { createClient, getUserOrNull } from "@/lib/supabase/server";
+import { marketplace } from "@/lib/marketplace";
 
 export default async function MessagesPage() {
-  const supabase = await createClient();
-  const user = await getUserOrNull(supabase);
+  const market = await marketplace();
+  const { user } = market;
 
   if (!user) {
     redirect("/auth");
   }
 
-  const { data: conversations, error } = await supabase
-    .from("conversations")
-    .select("*, marketplace_items(title, image_url)")
-    .order("updated_at", { ascending: false });
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  const otherUserIds = Array.from(
-    new Set((conversations ?? []).map((conversation) => (conversation.buyer_id === user.id ? conversation.seller_id : conversation.buyer_id)))
-  );
-
-  const { data: profiles } = otherUserIds.length
-    ? await supabase.from("profiles").select("id, display_name, avatar_url").in("id", otherUserIds)
-    : { data: [] };
-
-  const profilesById = new Map((profiles ?? []).map((profile) => [profile.id, profile]));
+  const [conversations, profiles] = await Promise.all([market.threads(), market.profiles()]);
+  const profilesById = new Map(profiles.map((profile) => [profile.id, profile]));
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-5xl flex-col gap-8 px-4 py-6 sm:px-6 lg:px-8">

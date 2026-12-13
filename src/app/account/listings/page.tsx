@@ -5,28 +5,17 @@ import { deleteListing } from "@/app/actions";
 import { HeaderNav } from "@/components/HeaderNav";
 import { ListingForm } from "@/components/ListingForm";
 import { formatCondition, formatPrice } from "@/lib/format";
-import { createClient, getUserOrNull } from "@/lib/supabase/server";
+import { marketplace } from "@/lib/marketplace";
 
 export default async function MyListingsPage() {
-  const supabase = await createClient();
-  const user = await getUserOrNull(supabase);
+  const market = await marketplace();
+  const { user } = market;
 
   if (!user) {
     redirect("/auth");
   }
 
-  const [{ data: locations, error: locationsError }, { data: listings, error }] = await Promise.all([
-    supabase.from("locations").select("*").order("name"),
-    supabase
-      .from("marketplace_items")
-      .select("*, locations(name)")
-      .eq("user_id", user.id)
-      .order("created_at", { ascending: false })
-  ]);
-
-  if (locationsError || error) {
-    throw new Error(locationsError?.message ?? error?.message);
-  }
+  const [locations, listings] = await Promise.all([market.locations(), market.listings(true)]);
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-5xl flex-col gap-8 px-4 py-6 sm:px-6 lg:px-8">

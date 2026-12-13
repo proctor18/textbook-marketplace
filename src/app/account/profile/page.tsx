@@ -2,20 +2,17 @@ import { redirect } from "next/navigation";
 
 import { HeaderNav } from "@/components/HeaderNav";
 import { ProfileForm } from "@/components/ProfileForm";
-import { createClient, getUserOrNull } from "@/lib/supabase/server";
+import { marketplace } from "@/lib/marketplace";
 
 export default async function ProfilePage() {
-  const supabase = await createClient();
-  const user = await getUserOrNull(supabase);
+  const market = await marketplace();
+  const { user } = market;
 
   if (!user) {
     redirect("/auth");
   }
 
-  const [{ data: locations }, { data: profile }] = await Promise.all([
-    supabase.from("locations").select("*").order("name"),
-    supabase.from("profiles").select("*").eq("id", user.id).maybeSingle()
-  ]);
+  const [locations, profile] = await Promise.all([market.locations(), market.profile()]);
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-4xl flex-col gap-8 px-4 py-6 sm:px-6 lg:px-8">
