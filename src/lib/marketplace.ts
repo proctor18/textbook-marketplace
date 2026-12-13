@@ -7,6 +7,16 @@ type Tables = Database["public"]["Tables"];
 type Listing = Tables["marketplace_items"]["Row"] & { locations: { name: string } | null };
 type Profile = Tables["profiles"]["Row"];
 type Thread = Tables["conversations"]["Row"] & { marketplace_items: Pick<Listing, "title" | "image_url"> | null };
+type GenericListing = Omit<Listing,"user_id"|"author"|"isbn"|"course_code"|"locations"> & {
+  seller_id: string; details: Record<string,unknown>; location: {name: string} | null;
+};
+type GenericThread = Omit<Thread,"marketplace_items"> & { listing: Thread["marketplace_items"] };
+const textDetail = (v:unknown) => typeof v==="string" ? v : null;
+const textbookListing = (row:GenericListing):Listing => ({
+  ...row, user_id:row.seller_id, locations:row.location,
+  author:textDetail(row.details.author), isbn:textDetail(row.details.isbn), course_code:textDetail(row.details.course_code),
+});
+const textbookThread = (row:GenericThread):Thread => ({...row,marketplace_items:row.listing});
 type Message = Tables["messages"]["Row"];
 type Location = Tables["locations"]["Row"];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -37,8 +47,8 @@ export async function marketplace() {
     leaseUpload: (path: string) => one<{ permitted: boolean }>("leaseUpload", [path]),
     issueEnrollment: (email: string) => one<{ token: string | null }>("issueEnrollment", [email]),
     locations: () => query<Location>("locations"),
-    listing: (id: string) => uuid.test(id) ? one<Listing>("listing", [id]) : null,
-    listings: (mine = false) => query<Listing>(mine ? "ownListings" : "activeListings"),
+    listing: async (id: string) => { const row=uuid.test(id)?await one<GenericListing>("listing",[id]):null; return row?textbookListing(row):null; },
+    listings: async (mine = false) => (await query<GenericListing>(mine ? "ownListings" : "activeListings")).map(textbookListing),
     profile: () => one<Profile>("profile"),
     profiles: () => query<Pick<Profile,"id"|"display_name"|"avatar_url">>("profiles"),
     async saveProfile(p: Pick<Profile, "first_name"|"last_name"|"display_name"|"location_id"|"phone"|"bio"|"avatar_url">) {
@@ -52,8 +62,8 @@ export async function marketplace() {
       if (!changed.length) throw new Error("Listing not found.");
     },
     deleteListing: (id: string) => uuid.test(id) ? query("deleteListing", [id]) : [],
-    threads: () => query<Thread>("threads"),
-    thread: (id: string) => uuid.test(id) ? one<Thread>("thread", [id]) : null,
+    threads: async () => (await query<GenericThread>("threads")).map(textbookThread),
+    thread: async (id: string) => { const row=uuid.test(id)?await one<GenericThread>("thread",[id]):null; return row?textbookThread(row):null; },
     startThread: async (id: string) => {
       if (!uuid.test(id)) return null;
       await query("startThread", [id]);

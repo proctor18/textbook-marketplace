@@ -1,9 +1,9 @@
-const projection = `l.id,l.seller_id as user_id,l.title,l.location_id,l.price_cents,l.condition,l.description,l.seller_name,l.status,
-  l.legacy_image_url as image_url,l.created_at,l.updated_at,l.details->>'isbn' as isbn,l.details->>'author' as author,
+const projection = `l.id,l.seller_id,l.seller_id as user_id,l.title,l.location_id,l.price_cents,l.condition,l.description,l.seller_name,l.status,
+  l.legacy_image_url as image_url,l.created_at,l.updated_at,l.details, case when c.id is not null then jsonb_build_object('name',c.name) end as location,l.details->>'isbn' as isbn,l.details->>'author' as author,
   l.details->>'course_code' as course_code, case when c.id is not null then jsonb_build_object('name',c.name) end as locations`;
 const listingSource = "from astra_marketplace.listings l left join astra_marketplace.locations c on c.market_id=l.market_id and c.id=l.location_id";
 const threadProjection = `c.id,c.item_id,c.buyer_id,c.seller_id,c.created_at,c.updated_at,
-  case when l.id is not null then jsonb_build_object('title',l.title,'image_url',l.legacy_image_url) end as marketplace_items`;
+  case when l.id is not null then jsonb_build_object('title',l.title,'image_url',l.legacy_image_url) end as listing, case when l.id is not null then jsonb_build_object('title',l.title,'image_url',l.legacy_image_url) end as marketplace_items`;
 const threadSource = "from astra_marketplace.conversations c left join astra_marketplace.listings l on l.market_id=c.market_id and l.id=c.item_id";
 const profileProjection = "user_id as id,display_name,location_id,phone,bio,created_at,updated_at,avatar_url,first_name,last_name";
 
