@@ -61,7 +61,7 @@ export async function marketplace() {
       const changed = await query("updateListing", [...values,p.status,id]);
       if (!changed.length) throw new Error("Listing not found.");
     },
-    deleteListing: (id: string) => uuid.test(id) ? query("deleteListing", [id]) : [],
+    deleteListing: (id: string) => uuid.test(id) ? query<{image_url:string|null}>("deleteListing", [id]) : [],
     threads: async () => (await query<GenericThread>("threads")).map(textbookThread),
     thread: async (id: string) => { const row=uuid.test(id)?await one<GenericThread>("thread",[id]):null; return row?textbookThread(row):null; },
     startThread: async (id: string) => {

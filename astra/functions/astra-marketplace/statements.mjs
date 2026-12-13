@@ -14,7 +14,7 @@ export const statements = Object.freeze(Object.assign(Object.create(null), {
   locations: "select id,name,city,region,created_at from astra_marketplace.locations order by name",
   listing: `select ${projection} ${listingSource} where l.id=$1`,
   profile: `select ${profileProjection} from astra_marketplace.profiles where user_id=astra_marketplace.actor()`,
-  deleteListing: "delete from astra_marketplace.listings where id=$1",
+  deleteListing: "delete from astra_marketplace.listings where id=$1 returning legacy_image_url as image_url",
   threads: `select ${threadProjection} ${threadSource} order by c.updated_at desc`,
   thread: `select ${threadProjection} ${threadSource} where c.id=$1`,
   messages: "select id,conversation_id,sender_id,body,read_at,created_at from astra_marketplace.messages where conversation_id=$1 order by created_at,id",
@@ -22,8 +22,8 @@ export const statements = Object.freeze(Object.assign(Object.create(null), {
   activeListings: `select ${projection} ${listingSource} where l.status='active' order by l.created_at desc`,
   ownListings: `select ${projection} ${listingSource} where l.seller_id=astra_marketplace.actor() order by l.created_at desc`,
   saveProfile: "insert into astra_marketplace.profiles(user_id,first_name,last_name,display_name,location_id,phone,bio,avatar_url) values(astra_marketplace.actor(),$1,$2,$3,$4,$5,$6,$7) on conflict(market_id,user_id) do update set first_name=excluded.first_name,last_name=excluded.last_name,display_name=excluded.display_name,location_id=excluded.location_id,phone=excluded.phone,bio=excluded.bio,avatar_url=coalesce(excluded.avatar_url,profiles.avatar_url),updated_at=now()",
-  createListing: "insert into astra_marketplace.listings(seller_id,title,location_id,price_cents,condition,description,legacy_image_url,details,seller_name) values(astra_marketplace.actor(),$1,$2,$3,$4,$5,$6,$7,$8)",
-  updateListing: "update astra_marketplace.listings set title=$1,location_id=$2,price_cents=$3,condition=$4,description=$5,legacy_image_url=coalesce($6,legacy_image_url),details=details||$7::jsonb,status=$8,updated_at=now() where id=$9 returning id",
+  createListing: "insert into astra_marketplace.listings(seller_id,title,location_id,price_cents,condition,description,legacy_image_url,details,seller_name) values(astra_marketplace.actor(),$1,$2,$3,$4,$5,$6,$7::text::jsonb,$8)",
+  updateListing: "update astra_marketplace.listings set title=$1,location_id=$2,price_cents=$3,condition=$4,description=$5,legacy_image_url=coalesce($6,legacy_image_url),details=details||$7::text::jsonb,status=$8,updated_at=now() where id=$9 returning id",
   startThread: "insert into astra_marketplace.conversations(item_id,buyer_id,seller_id) select id,astra_marketplace.actor(),seller_id from astra_marketplace.listings where id=$1 and status='active' and seller_id<>astra_marketplace.actor() on conflict(market_id,item_id,buyer_id,seller_id) do nothing",
   findThread: "select id from astra_marketplace.conversations where item_id=$1 and buyer_id=astra_marketplace.actor()"
 }));

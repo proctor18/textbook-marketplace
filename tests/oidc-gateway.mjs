@@ -85,6 +85,7 @@ assert.deepEqual(await (await call("messages",[thread],"outsider")).json(),{rows
 assert.equal((await call("sendMessage",[thread,"No access"],"outsider")).status,400);
 assert.equal((await (await call("messages",[thread],"buyer")).json()).rows[0].body,"Still available?");
 assert.equal((await call("sendMessage",[thread,"Yes, available"],"seller")).status,200);
+assert.equal((await call("createListing",["Sample book",null,123,"good",null,null,JSON.stringify({isbn:"123"}),"Seller"],"seller")).status,200);
 assert.equal((await (await call("profiles",[],"buyer")).json()).rows[0].display_name,"Seller");
 assert.deepEqual(await sql("select astra_marketplace.bound_market() as market"),[{market:null}]);
 console.log("PASS OIDC project/issuer/owner/audience/production checks, fixed operations, JWT-derived role, outside denial, app read/write adapter, transaction role reset");

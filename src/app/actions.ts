@@ -412,7 +412,15 @@ export async function deleteListing(formData: FormData) {
     redirect("/auth");
   }
 
-  await market.deleteListing(id);
+  const rows = await market.deleteListing(id);
+  const ref = rows[0]?.image_url;
+  const prefix = `/api/marketplace/image/${MARKET_ID}/${user.id}/covers/`;
+  if (ref?.startsWith(prefix) && /^[0-9a-f-]{36}\.(jpg|png|webp|gif|avif)$/.test(ref.slice(prefix.length))) {
+    // Object remains inaccessible to others once the listing is removed, even if
+    // Storage is briefly unavailable. Never use a caller-supplied image path.
+    await market.supabase.storage.from("astra-market-media")
+      .remove([ref.slice("/api/marketplace/image/".length)]).catch(() => {});
+  }
 
   revalidatePath("/");
   revalidatePath("/account/listings");

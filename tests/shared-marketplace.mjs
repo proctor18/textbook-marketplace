@@ -15,13 +15,15 @@ await exec(load('./fixture.sql'));
 await exec(`create role authenticated; create role anon;
 create schema storage; create table storage.buckets(id text,name text,public bool,file_size_limit int,allowed_mime_types text[]);
 create table storage.objects(bucket_id text,name text); alter table storage.objects enable row level security;
-grant usage on schema storage to authenticated, anon; grant select on storage.objects to authenticated,anon; grant insert on storage.objects to authenticated;
+grant usage on schema storage to authenticated, anon; grant select on storage.objects to authenticated,anon; grant insert,delete on storage.objects to authenticated;
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.sub',true),'')::uuid $$;
 alter table auth.users add column email text, add column raw_user_meta_data jsonb;
 create schema astra_private; create table astra_private.email_grants(email text,provisioned_user_id uuid);
 create table astra_private.storefront_signup_approvals(email text,expires_at timestamptz);`);
 await exec(load('../astra/001-marketplace-module.sql'));
 await exec(load('../astra/002-marketplace-hosted.sql'));
+await exec(load('../astra/006-marketplace-details-object.sql'));
+await exec(load('../astra/007-unreferenced-market-media-cleanup.sql'));
 await exec(`create trigger require_invite before insert on auth.users for each row execute function astra_private.require_email_invitation();
 create role textbook_login login nobypassrls;
 create role second_login login nobypassrls;
@@ -64,6 +66,7 @@ await as('authenticated',seller,async()=> {
   await sql('insert into storage.objects values ($1,$2)',['astra-market-media',path]);
 });
 await as('anon',null,async()=>assert.equal((await sql('select name from storage.objects')).length,1));
+await as('authenticated',seller,async()=>assert.equal((await sql('delete from storage.objects where name=$1 returning name',[path])).length,0));
 await as('textbook_login',seller,async()=> {
   await sql("update astra_marketplace.listings set status='sold' where id=$1",[listingId]);
 });
@@ -80,6 +83,8 @@ await as('textbook_login',seller,async()=> {
   assert.equal((await sql('select id from astra_marketplace.messages where conversation_id=$1',[thread])).length,2);
   assert.equal((await sql('delete from astra_marketplace.listings where id=$1 returning id',[listingId])).length,1);
 });
+await as('authenticated',outsider,async()=>assert.equal((await sql('delete from storage.objects where name=$1 returning name',[path])).length,0));
+await as('authenticated',seller,async()=>assert.equal((await sql('delete from storage.objects where name=$1 returning name',[path])).length,1));
 await as('second_login',seller,async()=>assert.equal((await sql('select id from astra_marketplace.listings')).length,0));
 console.log('PASS storage lease/tenant/owner checks, public active images, sold photo privacy, listing CRUD, buyer/seller-only messages and second-market isolation');
 assert.equal((await sql('select count(*)::int n from public.marketplace_items'))[0].n,2);
