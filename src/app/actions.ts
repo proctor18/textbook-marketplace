@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 
 import { hasSupabaseEnv } from "@/lib/env";
 import { createClient } from "@/lib/supabase/server";
-import { marketplace } from "@/lib/marketplace";
+import { MARKET_ID, MARKET_ORIGIN, marketplace } from "@/lib/marketplace";
 import type { Database } from "@/lib/database.types";
 
 type ListingCondition = Database["public"]["Enums"]["listing_condition"];
@@ -52,7 +52,7 @@ async function uploadListingPhoto(
   const extension = formats[value.type];
   if (!extension) return { url: null, error: "Upload a JPG, PNG, WebP, GIF, or AVIF image." };
   if (value.size > 5 * 1024 * 1024) return { url: null, error: "Photos must be 5 MB or smaller." };
-  const marketId = process.env.ASTRA_MARKET_ID;
+  const marketId = MARKET_ID;
   if (!marketId) return {url:null,error:"Marketplace photos are not configured."};
   const path = `${marketId}/${userId}/${kind}/${randomUUID()}.${extension}`;
   const bucket = "astra-market-media";
@@ -190,7 +190,7 @@ export async function signUp(_previousState: ListingActionState, formData: FormD
   try { token = (await market.issueEnrollment(email))?.token; }
   catch { return { ok: false, message: "Could not start signup. Try again shortly." }; }
   if (!token) return { ok: false, message: "Check the email address or try again in a minute." };
-  const configuredOrigin = process.env.ASTRA_MARKET_ORIGIN;
+  const configuredOrigin = MARKET_ORIGIN;
   if (!configuredOrigin) return { ok: false, message: "Signup is not configured." };
   const { error } = await supabase.auth.signUp({
     email,
@@ -220,7 +220,7 @@ export async function requestPasswordReset(_previousState: ListingActionState, f
     return { ok: false, message: "Enter your email address." };
   }
 
-  const origin = process.env.ASTRA_MARKET_ORIGIN;
+  const origin = MARKET_ORIGIN;
   if (!origin) return { ok: false, message: "Password recovery is not configured." };
   const supabase = await createClient();
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
