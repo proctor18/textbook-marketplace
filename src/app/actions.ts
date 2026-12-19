@@ -186,10 +186,6 @@ export async function signUp(_previousState: ListingActionState, formData: FormD
   const market = await marketplace();
   const { supabase } = market;
   if (market.user) return { ok: false, message: "Sign out before creating another account." };
-  let token;
-  try { token = (await market.issueEnrollment(email))?.token; }
-  catch { return { ok: false, message: "Could not start signup. Try again shortly." }; }
-  if (!token) return { ok: false, message: "Check the email address or try again in a minute." };
   const configuredOrigin = MARKET_ORIGIN;
   if (!configuredOrigin) return { ok: false, message: "Signup is not configured." };
   const { error } = await supabase.auth.signUp({
@@ -198,7 +194,6 @@ export async function signUp(_previousState: ListingActionState, formData: FormD
     options: {
       emailRedirectTo: `${configuredOrigin}/auth/callback?next=/account/listings`,
       data: {
-        astra_market_enrollment: token,
         first_name: firstName,
         last_name: lastName,
         display_name: `${firstName} ${lastName}`

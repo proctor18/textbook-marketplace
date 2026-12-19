@@ -23,7 +23,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type ListingFields = Pick<Listing, "title" | "author" | "isbn" | "course_code" | "location_id" | "price_cents" | "condition" | "description"> & { image_url: string | null; status?: Listing["status"] };
 export const MARKET_ORIGIN = "https://textbook-marketplace.proctore.com";
 export const MARKET_ID = "c8b15958-c640-4678-b8f7-1c074f138b8d";
-const gateway = "https://ceizkjvplwjemlcduphg.supabase.co/functions/v1/astra-marketplace";
+const gateway = "https://gudhfczadhpiakawpcwi.supabase.co/functions/v1/astra-marketplace";
 
 export async function marketplace() {
   const supabase = await createClient();
@@ -45,7 +45,7 @@ export async function marketplace() {
   return {
     user, supabase,
     leaseUpload: (path: string) => one<{ permitted: boolean }>("leaseUpload", [path]),
-    issueEnrollment: (email: string) => one<{ token: string | null }>("issueEnrollment", [email]),
+
     locations: () => query<Location>("locations"),
     listing: async (id: string) => { const row=uuid.test(id)?await one<GenericListing>("listing",[id]):null; return row?textbookListing(row):null; },
     listings: async (mine = false) => (await query<GenericListing>(mine ? "ownListings" : "activeListings")).map(textbookListing),
